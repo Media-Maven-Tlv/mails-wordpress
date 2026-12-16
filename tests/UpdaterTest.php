@@ -42,7 +42,7 @@ final class UpdaterTest extends TestCase
 
     public function test_it_points_at_the_public_release_repository(): void
     {
-        $this->assertSame('https://github.com/media-maven/mails-wordpress/', \Maven_Mails_Updater::REPO_URL);
+        $this->assertSame('https://github.com/Media-Maven-Tlv/mails-wordpress/', \Maven_Mails_Updater::REPO_URL);
         $this->assertSame('maven-mails', \Maven_Mails_Updater::SLUG);
     }
 

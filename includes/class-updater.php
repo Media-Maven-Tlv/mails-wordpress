@@ -5,7 +5,7 @@ declare(strict_types=1);
 use YahnisElsts\PluginUpdateChecker\v6\PucFactory;
 
 /**
- * Auto-updates from the GitHub Releases of media-maven/mails-wordpress.
+ * Auto-updates from the GitHub Releases of Media-Maven-Tlv/mails-wordpress.
  *
  * Update checks run unattended in the background, so a failed or rate-limited
  * GitHub request must look like "no update available": plugin-update-checker
@@ -13,7 +13,7 @@ use YahnisElsts\PluginUpdateChecker\v6\PucFactory;
  */
 final class Maven_Mails_Updater
 {
-    public const REPO_URL = 'https://github.com/media-maven/mails-wordpress/';
+    public const REPO_URL = 'https://github.com/Media-Maven-Tlv/mails-wordpress/';
     public const SLUG = 'maven-mails';
 
     public function __construct(private readonly string $pluginFile) {}
