@@ -1,7 +1,7 @@
 <?php
 /**
  * Settings → Maven Mails: API URL, API key, sender address, a test-mail button.
- * Saving is refused unless the sender's domain is verified in the Maven Mails account.
+ * Saving is refused unless the sender address is a sender profile in the Maven Mails account.
  */
 
 if (!defined('ABSPATH')) {
@@ -74,8 +74,8 @@ final class Maven_Mails_Settings
     }
 
     /**
-     * Validates and stores the settings. Nothing is written (no update_option call) unless the sender's
-     * domain is listed by the API with status "verified", checked with the submitted credentials.
+     * Validates and stores the settings. Nothing is written (no update_option call) unless the sender
+     * address is exactly (case-insensitive) a sender profile listed by the API, checked with the submitted credentials.
      * A blank API key keeps the stored one.
      *
      * @param array<string, mixed> $input api_url, api_key, from
@@ -96,26 +96,26 @@ final class Maven_Mails_Settings
         if ($key === '') {
             return self::rejected('חסר מפתח API.');
         }
-        $domain = self::domain_of($from);
-        if ($domain === null) {
+        $address = self::address_of($from);
+        if ($address === null) {
             return self::rejected('כתובת השולח אינה תקינה.');
         }
 
         try {
-            $domains = ($this->clientFactory)($url, $key, $from)->listDomains();
+            $senders = ($this->clientFactory)($url, $key, $from)->listSenders();
         } catch (MailsApiException $error) {
-            return self::rejected(sprintf('לא ניתן לאמת את הדומיין מול Maven Mails (%s: %s). ההגדרות לא נשמרו.', $error->errorCode, $error->getMessage()));
+            return self::rejected(sprintf('לא ניתן לאמת את פרופיל השולח מול Maven Mails (%s: %s). ההגדרות לא נשמרו.', $error->errorCode, $error->getMessage()));
         }
 
-        foreach ($domains as $candidate) {
-            if (strtolower((string) $candidate['name']) === $domain && $candidate['status'] === 'verified') {
+        foreach ($senders as $candidate) {
+            if (strtolower((string) $candidate['address']) === $address) {
                 update_option(self::OPTION, ['api_url' => $url, 'api_key' => $key, 'from' => $from]);
 
                 return ['saved' => true, 'error' => null];
             }
         }
 
-        return self::rejected(sprintf('הדומיין השולח אינו מאומת: %s. הגדרות ה-DNS של הדומיין צריכות להיות מאומתות ב-Maven Mails לפני השמירה.', $domain));
+        return self::rejected('הכתובת הזאת אינה פרופיל שולח בחשבון Maven Mails');
     }
 
     /** @return array{ok: bool, message: string} on success the message is the new message id */
@@ -224,12 +224,12 @@ HTML;
         }
     }
 
-    /** The lower-cased domain of "a@b.c" or "Name <a@b.c>", or null when it is not an address. */
-    private static function domain_of(string $from): ?string
+    /** The lower-cased address of "a@b.c" or "Name <a@b.c>", or null when it is not an address. */
+    public static function address_of(string $from): ?string
     {
-        $address = preg_match('/<([^<>]*)>\s*$/', $from, $match) === 1 ? trim($match[1]) : $from;
+        $address = preg_match('/<([^<>]*)>\s*$/', $from, $match) === 1 ? trim($match[1]) : trim($from);
 
-        return preg_match('/^[^@\s<>]+@([^@\s<>]+\.[^@\s<>]+)$/', $address, $parts) === 1 ? strtolower($parts[1]) : null;
+        return preg_match('/^[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+$/', $address) === 1 ? strtolower($address) : null;
     }
 
     /** @return array{saved: false, error: string} */

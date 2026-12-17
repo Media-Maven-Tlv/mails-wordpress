@@ -34,10 +34,10 @@ final class SettingsTest extends TestCase
         parent::tearDown();
     }
 
-    /** @param list<array<string, mixed>> $domains */
-    private function domainsExecutor(array $domains): ScriptedExecutor
+    /** @param list<array<string, mixed>> $senders key, address (display_name and domain are filled in) */
+    private function sendersExecutor(array $senders): ScriptedExecutor
     {
-        $wire = array_map(fn (array $d) => $d + ['id' => 'dom_' . $d['name'], 'verified_at' => null, 'records_found' => 0, 'records_total' => 3], $domains);
+        $wire = array_map(fn (array $row) => $row + ['display_name' => 'Shop', 'reply_to' => null, 'domain' => substr((string) strrchr($row['address'], '@'), 1)], $senders);
 
         return new ScriptedExecutor([ScriptedExecutor::json(['data' => $wire])]);
     }
@@ -69,9 +69,9 @@ final class SettingsTest extends TestCase
         $this->assertLessThan(30, $total);
     }
 
-    public function test_a_from_address_on_a_verified_domain_is_saved(): void
+    public function test_a_from_address_that_is_a_sender_profile_is_saved(): void
     {
-        $executor = $this->domainsExecutor([['name' => 'other.org', 'status' => 'pending'], ['name' => 'example.com', 'status' => 'verified']]);
+        $executor = $this->sendersExecutor([['key' => 'other', 'address' => 'other@example.com'], ['key' => 'shop', 'address' => 'shop@example.com']]);
         $saved = null;
         Functions\expect('update_option')->once()->andReturnUsing(function (string $name, $value) use (&$saved) {
             $saved = [$name, $value];
@@ -79,59 +79,50 @@ final class SettingsTest extends TestCase
             return true;
         });
 
-        $result = $this->settings($executor)->save($this->input());
+        $result = $this->settings($executor)->save($this->input(['from' => 'Shop <shop@example.com>']));
 
         $this->assertTrue($result['saved']);
         $this->assertNull($result['error']);
         $this->assertSame(['maven_mails_settings', ['api_url' => 'https://mails.test', 'api_key' => 'new_key', 'from' => 'Shop <shop@example.com>']], $saved);
         $this->assertSame('GET', $executor->requests[0]['method']);
-        $this->assertSame('https://mails.test/v1/domains', $executor->requests[0]['url']);
-        $this->assertSame('Bearer new_key', $executor->requests[0]['headers']['authorization'], 'verified with the submitted credentials');
+        $this->assertSame('https://mails.test/v1/senders', $executor->requests[0]['url']);
+        $this->assertSame('Bearer new_key', $executor->requests[0]['headers']['authorization'], 'checked with the submitted credentials');
     }
 
-    public function test_domain_matching_ignores_case_and_a_plain_address_works(): void
+    public function test_address_matching_ignores_case_and_a_plain_address_works(): void
     {
         Functions\expect('update_option')->once()->andReturn(true);
 
-        $result = $this->settings($this->domainsExecutor([['name' => 'example.com', 'status' => 'verified']]))
-            ->save($this->input(['from' => 'Shop@EXAMPLE.com']));
+        $result = $this->settings($this->sendersExecutor([['key' => 'shop', 'address' => 'shop@example.com']]))
+            ->save($this->input(['from' => 'SHOP@Example.COM']));
 
         $this->assertTrue($result['saved']);
     }
 
-    public function test_a_pending_domain_is_rejected_with_a_visible_error_and_nothing_is_saved(): void
+    public function test_an_address_that_is_not_a_profile_is_rejected_and_update_option_is_never_called(): void
     {
         Functions\expect('update_option')->never();
         Functions\expect('add_option')->never();
 
-        $result = $this->settings($this->domainsExecutor([['name' => 'example.com', 'status' => 'pending']]))->save($this->input());
+        $result = $this->settings($this->sendersExecutor([['key' => 'other', 'address' => 'other@example.com']]))
+            ->save($this->input(['from' => 'Shop <shop@example.com>']));
 
         $this->assertFalse($result['saved']);
-        $this->assertStringContainsString('הדומיין השולח אינו מאומת', $result['error']);
+        $this->assertSame('הכתובת הזאת אינה פרופיל שולח בחשבון Maven Mails', $result['error']);
         $this->assertSame(self::STORED, $this->options['maven_mails_settings'], 'the previous setting stays');
     }
 
-    public function test_a_domain_missing_from_the_list_is_rejected_and_nothing_is_saved(): void
+    public function test_a_verified_domain_alone_is_not_enough_another_address_on_it_is_rejected(): void
     {
         Functions\expect('update_option')->never();
 
-        $result = $this->settings($this->domainsExecutor([['name' => 'other.org', 'status' => 'verified']]))->save($this->input());
-
-        $this->assertFalse($result['saved']);
-        $this->assertStringContainsString('הדומיין השולח אינו מאומת', $result['error']);
-    }
-
-    public function test_a_subdomain_of_a_verified_domain_is_not_assumed_verified(): void
-    {
-        Functions\expect('update_option')->never();
-
-        $result = $this->settings($this->domainsExecutor([['name' => 'example.com', 'status' => 'verified']]))
-            ->save($this->input(['from' => 'a@mail.example.com']));
+        $result = $this->settings($this->sendersExecutor([['key' => 'noreply', 'address' => 'no-reply@example.com']]))
+            ->save($this->input(['from' => 'shop@example.com']));
 
         $this->assertFalse($result['saved']);
     }
 
-    public function test_an_api_failure_while_checking_the_domain_rejects_the_save(): void
+    public function test_an_api_failure_while_checking_the_sender_rejects_the_save(): void
     {
         Functions\expect('update_option')->never();
         $executor = new ScriptedExecutor([ScriptedExecutor::apiError('unauthorized', 401)]);
@@ -145,7 +136,7 @@ final class SettingsTest extends TestCase
     public function test_an_invalid_from_address_or_url_is_rejected_without_calling_the_api(): void
     {
         Functions\expect('update_option')->never();
-        $executor = $this->domainsExecutor([['name' => 'example.com', 'status' => 'verified']]);
+        $executor = $this->sendersExecutor([['key' => 'shop', 'address' => 'shop@example.com']]);
         $settings = $this->settings($executor);
 
         $this->assertFalse($settings->save($this->input(['from' => 'not-an-address']))['saved']);
@@ -162,7 +153,7 @@ final class SettingsTest extends TestCase
 
             return true;
         });
-        $executor = $this->domainsExecutor([['name' => 'example.com', 'status' => 'verified']]);
+        $executor = $this->sendersExecutor([['key' => 'shop', 'address' => 'shop@example.com']]);
 
         $result = $this->settings($executor)->save($this->input(['api_key' => '']));
 
@@ -176,7 +167,7 @@ final class SettingsTest extends TestCase
         $this->options = [];
         Functions\expect('update_option')->never();
 
-        $result = $this->settings($this->domainsExecutor([]))->save($this->input(['api_key' => '']));
+        $result = $this->settings($this->sendersExecutor([]))->save($this->input(['api_key' => '']));
 
         $this->assertFalse($result['saved']);
     }
@@ -189,7 +180,7 @@ final class SettingsTest extends TestCase
         ]);
 
         ob_start();
-        $this->settings($this->domainsExecutor([]))->render_form_fields();
+        $this->settings($this->sendersExecutor([]))->render_form_fields();
         $html = ob_get_clean();
 
         $this->assertStringContainsString('https://old.test', $html);

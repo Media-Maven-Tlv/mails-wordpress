@@ -31,13 +31,18 @@ final class Maven_Mails_Mailer
     private $clientProvider;
     /** @var callable(int): void */
     private $sleep;
+    /** @var (callable(): ?string)|null */
+    private $configuredFrom;
 
     /**
      * @param callable(): ?MailsClient $clientProvider null while the plugin is not configured
      * @param (callable(int): void)|null $sleep waits between the two send attempts
+     * @param (callable(): ?string)|null $configuredFrom the sender address of the settings ("a@b.c" or "Name <a@b.c>"):
+     *     a wp_mail() `From:` header with another address is sent from this one, because only sender profiles may send
      */
-    public function __construct(callable $clientProvider, private readonly Maven_Mails_Log $log, ?callable $sleep = null)
+    public function __construct(callable $clientProvider, private readonly Maven_Mails_Log $log, ?callable $sleep = null, ?callable $configuredFrom = null)
     {
+        $this->configuredFrom = $configuredFrom;
         $this->clientProvider = $clientProvider;
         $this->sleep = $sleep ?? static function (int $seconds): void {
             sleep($seconds);
@@ -96,7 +101,7 @@ final class Maven_Mails_Mailer
             }
             match (true) {
                 $name === 'content-type' => $isHtml = stripos($value, 'text/html') !== false,
-                $name === 'from' => $email['from'] = $value,
+                $name === 'from' => $this->apply_from($email, $value),
                 $name === 'cc', $name === 'bcc' => $email[$name] = [...($email[$name] ?? []), ...self::split_addresses($value)],
                 $name === 'reply-to' => $email['replyTo'] = [...($email['replyTo'] ?? []), ...self::split_addresses($value)],
                 isset(self::PASSTHROUGH_HEADERS[$name]) => $email['headers'][self::PASSTHROUGH_HEADERS[$name]] = $value,
@@ -106,6 +111,34 @@ final class Maven_Mails_Mailer
         $email[$isHtml ? 'html' : 'text'] = (string) ($atts['message'] ?? '');
 
         return $email;
+    }
+
+    /**
+     * Sets the sender from a `From:` header value. An address other than the configured one (WordPress and
+     * WooCommerce fill in their own, e.g. wordpress@host) is replaced by the configured address, keeping the
+     * header's display name; without a name the client's configured sender applies.
+     *
+     * @param array<string, mixed> $email
+     */
+    private function apply_from(array &$email, string $value): void
+    {
+        $configured = $this->configuredFrom === null ? null : ($this->configuredFrom)();
+        $configuredAddress = $configured === null ? null : Maven_Mails_Settings::address_of($configured);
+        if ($configured === null || $configuredAddress === null || Maven_Mails_Settings::address_of($value) === $configuredAddress) {
+            $email['from'] = $value;
+
+            return;
+        }
+        unset($email['from']);
+        if (preg_match('/^\s*(.*?)\s*<[^<>]*>\s*$/', $value, $match) === 1 && $match[1] !== '') {
+            $email['from'] = $match[1] . ' <' . self::raw_address($configured) . '>';
+        }
+    }
+
+    /** The address of "a@b.c" or "Name <a@b.c>" as written (its case is kept). */
+    private static function raw_address(string $from): string
+    {
+        return preg_match('/<([^<>]*)>\s*$/', $from, $match) === 1 ? trim($match[1]) : trim($from);
     }
 
     /**

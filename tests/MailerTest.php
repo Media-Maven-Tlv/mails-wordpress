@@ -45,13 +45,13 @@ final class MailerTest extends TestCase
         parent::tearDown();
     }
 
-    private function mailer(ScriptedExecutor $executor): \Maven_Mails_Mailer
+    private function mailer(ScriptedExecutor $executor, string $configuredFrom = 'Shop <shop@example.com>'): \Maven_Mails_Mailer
     {
-        $client = new MailsClient('https://mails.test', 'key_1', 'Shop <shop@example.com>', $executor);
+        $client = new MailsClient('https://mails.test', 'key_1', $configuredFrom, $executor);
 
         return new \Maven_Mails_Mailer(fn () => $client, new \Maven_Mails_Log(fn () => $client), function (int $seconds): void {
             $this->sleeps[] = $seconds;
-        });
+        }, fn () => $configuredFrom);
     }
 
     private function tmpFile(string $contents, string $name = 'file.txt'): string
@@ -129,12 +129,42 @@ final class MailerTest extends TestCase
         $body = $executor->bodyOf(0);
         $this->assertSame('<b>hi</b>', $body['html']);
         $this->assertArrayNotHasKey('text', $body);
-        $this->assertSame('Acme <hi@acme.test>', $body['from']);
+        $this->assertSame('Acme <shop@example.com>', $body['from']); // the header's name, the configured address
         $this->assertSame(['a@example.org', 'b@example.org'], $body['cc']);
         $this->assertSame(['c@example.org'], $body['bcc']);
         $this->assertSame(['Support <help@acme.test>'], $body['reply_to']);
         // The API only accepts an allow-list of headers; anything else (X-Mailer, MIME-Version) is dropped, not sent.
         $this->assertSame(['List-Unsubscribe' => '<https://acme.test/u>'], $body['headers']);
+    }
+
+    public function test_a_from_header_with_another_address_gets_the_configured_address_and_keeps_its_name(): void
+    {
+        $executor = $this->ok();
+
+        // WooCommerce sends "From: <store name> <wordpress@host>"; the sender must be a Maven Mails profile.
+        $this->mailer($executor)->intercept(null, ['to' => ['a@b.test'], 'subject' => 's', 'message' => 'm', 'headers' => "From: WooCommerce Store <wordpress@host.test>\r\n"]);
+        $this->mailer($executor)->intercept(null, ['to' => ['a@b.test'], 'subject' => 's', 'message' => 'm', 'headers' => ['From: "Acme, Inc." <wordpress@host.test>']]);
+
+        $this->assertSame('WooCommerce Store <shop@example.com>', $executor->bodyOf(0)['from']);
+        $this->assertSame('"Acme, Inc." <shop@example.com>', $executor->bodyOf(1)['from']);
+    }
+
+    public function test_a_from_header_with_the_configured_address_is_kept_whatever_its_case(): void
+    {
+        $executor = $this->ok();
+
+        $this->mailer($executor)->intercept(null, ['to' => ['a@b.test'], 'subject' => 's', 'message' => 'm', 'headers' => 'From: Shop Team <SHOP@Example.com>']);
+
+        $this->assertSame('Shop Team <SHOP@Example.com>', $executor->bodyOf(0)['from']);
+    }
+
+    public function test_a_bare_from_header_with_another_address_falls_back_to_the_configured_sender(): void
+    {
+        $executor = $this->ok();
+
+        $this->mailer($executor)->intercept(null, ['to' => ['a@b.test'], 'subject' => 's', 'message' => 'm', 'headers' => 'From: wordpress@host.test']);
+
+        $this->assertSame('Shop <shop@example.com>', $executor->bodyOf(0)['from']);
     }
 
     public function test_header_array_is_accepted_too(): void

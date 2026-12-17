@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       Maven Mails
  * Description:       Sends all WordPress email (wp_mail) through the Maven Mails API.
- * Version:           0.1.0
+ * Version:           0.2.0
  * Requires PHP:      8.2
  * Requires at least: 6.0
  * License:           GPL-2.0-or-later
@@ -35,6 +35,6 @@ add_action('plugins_loaded', static function (): void {
 
     $settings->register();
     $log->register();
-    (new Maven_Mails_Mailer($provider, $log))->register();
+    (new Maven_Mails_Mailer($provider, $log, null, static fn () => $settings->get()['from'] ?: null))->register();
     (new Maven_Mails_Updater(__FILE__))->register();
 });
