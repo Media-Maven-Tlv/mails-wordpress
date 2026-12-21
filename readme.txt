@@ -4,7 +4,7 @@ Tags: email, smtp, wp_mail, transactional, mail
 Requires at least: 6.0
 Tested up to: 6.7
 Requires PHP: 8.2
-Stable tag: 0.3.0
+Stable tag: 0.4.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -52,6 +52,13 @@ From, Cc, Bcc, Reply-To, Content-Type (HTML or plain text), List-Unsubscribe, Li
 Yes, as well as a plain list of paths. Files must exist on the server's disk.
 
 == Changelog ==
+
+= 0.4.0 =
+* Simpler setup: paste the API key and click "התחבר"; the API URL is filled in. The sender is then picked from the account's sender profiles (the only one is picked by itself).
+* Until a sender is picked the plugin leaves wp_mail() alone, so the site's mail keeps going as before, and the screen says so.
+* The test mail goes to an address you type (your own by default) and says where it went; API errors are explained in Hebrew.
+* The sender field also takes a name and an address without angle brackets, and an address that is not a profile lists the account's profiles.
+* Ships with the PHP client 0.4.0 (the `track` option for open and click tracking).
 
 = 0.3.0 =
 * Ships with the PHP client 0.3.0 (webhook signature verification). Sending is unchanged.

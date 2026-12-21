@@ -141,7 +141,6 @@ final class SettingsTest extends TestCase
 
         $this->assertFalse($settings->save($this->input(['from' => 'not-an-address']))['saved']);
         $this->assertFalse($settings->save($this->input(['api_url' => 'ftp://nope']))['saved']);
-        $this->assertFalse($settings->save($this->input(['api_url' => '']))['saved']);
         $this->assertSame([], $executor->requests);
     }
 
@@ -176,7 +175,7 @@ final class SettingsTest extends TestCase
     {
         Functions\stubs([
             'esc_attr' => null, 'esc_html' => null, 'esc_url' => null, 'admin_url' => 'https://wp.test/wp-admin/admin-post.php',
-            'wp_nonce_field' => '', 'wp_create_nonce' => 'nonce',
+            'wp_nonce_field' => '', 'wp_create_nonce' => 'nonce', 'wp_get_current_user' => (object) ['user_email' => 'me@site.test'],
         ]);
 
         ob_start();
@@ -195,7 +194,8 @@ final class SettingsTest extends TestCase
 
         $result = $this->settings($executor)->send_test('admin@example.org');
 
-        $this->assertSame(['ok' => true, 'message' => 'msg_9'], $result);
+        $this->assertSame(true, $result['ok']);
+        $this->assertSame('msg_9', $result['message']);
         $body = $executor->bodyOf(0);
         $this->assertSame(['admin@example.org'], $body['to']);
         $this->assertSame(self::STORED['from'], $body['from']);
@@ -236,11 +236,88 @@ final class SettingsTest extends TestCase
         $this->assertNull(\Maven_Mails_Settings::normalize_from('Asian House'));
     }
 
-    public function test_an_empty_sender_says_it_is_missing_and_where_to_copy_it(): void
+    public function test_connecting_without_a_sender_picks_the_only_profile(): void
     {
-        Functions\expect('update_option')->never();
-        $result = $this->settings($this->sendersExecutor([]))->save($this->input(['from' => '  ']));
-        $this->assertStringContainsString('חסרה כתובת שולח', (string) $result['error']);
+        $saved = null;
+        Functions\expect('update_option')->once()->andReturnUsing(function (string $name, $value) use (&$saved) {
+            $saved = $value;
+
+            return true;
+        });
+        $executor = new ScriptedExecutor([ScriptedExecutor::json(['data' => [['key' => 'noreply', 'address' => 'noreply@asianhouse.co.il', 'display_name' => 'Asian House', 'reply_to' => null, 'domain' => 'asianhouse.co.il']]])]);
+        $result = $this->settings($executor)->save(['api_url' => '', 'api_key' => 'new_key', 'from' => '']);
+
+        $this->assertTrue($result['saved']);
+        $this->assertSame('Asian House <noreply@asianhouse.co.il>', $saved['from']);
+        $this->assertSame(\Maven_Mails_Settings::DEFAULT_API_URL, $saved['api_url'], 'a blank API URL is Maven\'s');
+        $this->assertStringContainsString('נבחרה', (string) $result['message']);
+    }
+
+    public function test_connecting_with_several_profiles_saves_the_key_and_asks_to_pick_a_sender(): void
+    {
+        $saved = null;
+        Functions\expect('update_option')->once()->andReturnUsing(function (string $name, $value) use (&$saved) {
+            $saved = $value;
+
+            return true;
+        });
+        $result = $this->settings($this->sendersExecutor([['key' => 'a', 'address' => 'a@shop.test'], ['key' => 'b', 'address' => 'b@shop.test']]))
+            ->save($this->input(['from' => '  ']));
+
+        $this->assertTrue($result['saved']);
+        $this->assertSame('', $saved['from']);
+        $this->assertStringContainsString('בחרו כתובת שולח', (string) $result['message']);
+    }
+
+    public function test_until_a_sender_is_chosen_the_plugin_leaves_wp_mail_alone(): void
+    {
+        $this->options['maven_mails_settings'] = ['api_url' => 'https://mails.test', 'api_key' => 'k', 'from' => ''];
+        $settings = $this->settings($this->sendersExecutor([]));
+
+        $this->assertNull($settings->client());
+        $this->assertFalse($settings->send_test('me@site.test')['ok']);
+    }
+
+    public function test_the_form_lists_the_profiles_with_the_stored_one_selected(): void
+    {
+        Functions\stubs([
+            'esc_attr' => null, 'esc_html' => null, 'esc_url' => null, 'admin_url' => 'https://wp.test/wp-admin/admin-post.php',
+            'wp_nonce_field' => '', 'wp_create_nonce' => 'nonce', 'wp_get_current_user' => (object) ['user_email' => 'me@site.test'],
+        ]);
+        $this->options['maven_mails_settings'] = ['api_url' => 'https://mails.test', 'api_key' => 'k', 'from' => 'Shop <b@shop.test>'];
+
+        ob_start();
+        $this->settings($this->sendersExecutor([['key' => 'a', 'address' => 'a@shop.test'], ['key' => 'b', 'address' => 'b@shop.test']]))->render_form_fields();
+        $html = (string) ob_get_clean();
+
+        $this->assertStringContainsString('<select id="mm_from"', $html);
+        $this->assertStringContainsString('<option value="Shop <b@shop.test>" selected>', $html);
+        $this->assertStringContainsString('<option value="Shop <a@shop.test>">', $html);
+        $this->assertStringContainsString('id="mm_test_to"', $html);
+        $this->assertStringContainsString('value="me@site.test"', $html);
+    }
+
+    public function test_the_form_warns_while_no_sender_is_chosen(): void
+    {
+        Functions\stubs([
+            'esc_attr' => null, 'esc_html' => null, 'esc_url' => null, 'admin_url' => 'https://wp.test/wp-admin/admin-post.php',
+            'wp_nonce_field' => '', 'wp_create_nonce' => 'nonce', 'wp_get_current_user' => (object) ['user_email' => 'me@site.test'],
+        ]);
+        $this->options['maven_mails_settings'] = ['api_url' => 'https://mails.test', 'api_key' => 'k', 'from' => ''];
+
+        ob_start();
+        $this->settings($this->sendersExecutor([['key' => 'a', 'address' => 'a@shop.test']]))->render_form_fields();
+        $html = (string) ob_get_clean();
+
+        $this->assertStringContainsString('עוד לא נבחרה כתובת שולח', $html);
+        $this->assertStringNotContainsString('id="mm_test_to"', $html, 'no test mail before a sender is chosen');
+    }
+
+    public function test_api_errors_are_explained_in_hebrew_with_their_code(): void
+    {
+        $text = \Maven_Mails_Settings::explain(new \MediaMaven\Mails\MailsApiException('domain_not_verified', 'x', 403));
+        $this->assertStringContainsString('עוד לא אומת', $text);
+        $this->assertStringEndsWith('(domain_not_verified)', $text);
     }
 
     public function test_a_sender_that_is_not_a_profile_lists_the_profiles_of_the_account(): void
