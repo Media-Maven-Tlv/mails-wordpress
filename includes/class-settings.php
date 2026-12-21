@@ -96,9 +96,13 @@ final class Maven_Mails_Settings
         if ($key === '') {
             return self::rejected('חסר מפתח API.');
         }
-        $address = self::address_of($from);
+        if ($from === '') {
+            return self::rejected('חסרה כתובת שולח. העתיקו אותה מ-Maven Mails: דומיינים, הדומיין, פרופילי שולח, "העתק כתובת שולח".');
+        }
+        $from = self::normalize_from($from);
+        $address = $from === null ? null : self::address_of($from);
         if ($address === null) {
-            return self::rejected('כתובת השולח אינה תקינה.');
+            return self::rejected('לא נמצאה כתובת מייל בשדה כתובת שולח. כתבו למשל: Shop <noreply@your-domain.co.il>');
         }
 
         try {
@@ -115,7 +119,11 @@ final class Maven_Mails_Settings
             }
         }
 
-        return self::rejected('הכתובת הזאת אינה פרופיל שולח בחשבון Maven Mails');
+        $known = array_slice(array_map(static fn (array $candidate) => (string) $candidate['address'], $senders), 0, 5);
+
+        return self::rejected($known === []
+            ? 'הכתובת הזאת אינה פרופיל שולח בחשבון Maven Mails, ובחשבון עוד אין פרופילי שולח. הוסיפו פרופיל בדומיין ב-Maven Mails.'
+            : 'הכתובת הזאת אינה פרופיל שולח בחשבון Maven Mails. הפרופילים בחשבון: ' . implode(', ', $known));
     }
 
     /** @return array{ok: bool, message: string} on success the message is the new message id */
@@ -196,7 +204,7 @@ final class Maven_Mails_Settings
             esc_attr($hasKey ? 'שמור. השאר ריק כדי לא לשנות' : ''),
         );
         printf(
-            '<tr><th><label for="mm_from">כתובת שולח</label></th><td><input id="mm_from" class="regular-text" type="text" name="maven_mails[from]" value="%s"></td></tr>',
+            '<tr><th><label for="mm_from">כתובת שולח</label></th><td><input id="mm_from" class="regular-text" type="text" dir="ltr" name="maven_mails[from]" value="%s" placeholder="Shop &lt;noreply@your-domain.co.il&gt;"><p class="description">פרופיל שולח מהחשבון ב-Maven Mails, עם שם או בלי. הכי פשוט: ב-Maven Mails, דומיינים, הדומיין, פרופילי שולח, &quot;העתק כתובת שולח&quot;, והדביקו כאן.</p></td></tr>',
             esc_attr($settings['from']),
         );
         echo '</table><p><button type="submit" class="button button-primary">שמור</button> ';
@@ -230,6 +238,30 @@ HTML;
         $address = preg_match('/<([^<>]*)>\s*$/', $from, $match) === 1 ? trim($match[1]) : trim($from);
 
         return preg_match('/^[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+$/', $address) === 1 ? strtolower($address) : null;
+    }
+
+    /**
+     * The sender field as it is stored and sent: `Name <address>`, or the address alone. Also takes a
+     * name and an address without angle brackets (`Shop noreply@shop.co.il`, the way people paste
+     * them), on one line or two. Null when there is no address in it.
+     */
+    public static function normalize_from(string $from): ?string
+    {
+        $from = trim((string) preg_replace('/\s+/u', ' ', $from));
+        if (preg_match('/^(.*?)\s*<([^<>]+)>\s*$/u', $from, $match) === 1) {
+            $name = trim($match[1], " \t\"'");
+            $address = trim($match[2]);
+        } elseif (preg_match('/[^@\s<>"\',]+@[^@\s<>"\',]+\.[^@\s<>"\',]+/u', $from, $match) === 1) {
+            $address = $match[0];
+            $name = trim(str_replace($address, '', $from), " \t\"',");
+        } else {
+            return null;
+        }
+        if (preg_match('/^[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+$/', $address) !== 1) {
+            return null;
+        }
+
+        return $name === '' ? $address : $name . ' <' . $address . '>';
     }
 
     /** @return array{saved: false, error: string} */

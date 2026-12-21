@@ -108,7 +108,7 @@ final class SettingsTest extends TestCase
             ->save($this->input(['from' => 'Shop <shop@example.com>']));
 
         $this->assertFalse($result['saved']);
-        $this->assertSame('הכתובת הזאת אינה פרופיל שולח בחשבון Maven Mails', $result['error']);
+        $this->assertStringStartsWith('הכתובת הזאת אינה פרופיל שולח בחשבון Maven Mails', (string) $result['error']);
         $this->assertSame(self::STORED, $this->options['maven_mails_settings'], 'the previous setting stays');
     }
 
@@ -209,5 +209,46 @@ final class SettingsTest extends TestCase
 
         $this->assertFalse($result['ok']);
         $this->assertStringContainsString('domain_not_verified', $result['message']);
+    }
+
+    public function test_a_name_and_an_address_without_angle_brackets_is_saved_as_name_and_address(): void
+    {
+        $saved = null;
+        Functions\expect('update_option')->once()->andReturnUsing(function (string $name, $value) use (&$saved) {
+            $saved = $value;
+
+            return true;
+        });
+        $result = $this->settings($this->sendersExecutor([['key' => 'noreply', 'address' => 'noreply@asianhouse.co.il']]))
+            ->save($this->input(['from' => "Asian House\nnoreply@asianhouse.co.il"]));
+
+        $this->assertTrue($result['saved'], (string) $result['error']);
+        $this->assertSame('Asian House <noreply@asianhouse.co.il>', $saved['from']);
+    }
+
+    public function test_normalize_from_takes_the_usual_ways_people_write_a_sender(): void
+    {
+        $this->assertSame('Shop <noreply@asianhouse.co.il>', \Maven_Mails_Settings::normalize_from('Shop <noreply@asianhouse.co.il>'));
+        $this->assertSame('Shop <noreply@asianhouse.co.il>', \Maven_Mails_Settings::normalize_from('"Shop" <noreply@asianhouse.co.il>'));
+        $this->assertSame('Asian House <noreply@asianhouse.co.il>', \Maven_Mails_Settings::normalize_from('Asian House noreply@asianhouse.co.il'));
+        $this->assertSame('noreply@asianhouse.co.il', \Maven_Mails_Settings::normalize_from('  noreply@asianhouse.co.il '));
+        $this->assertNull(\Maven_Mails_Settings::normalize_from('noreply'));
+        $this->assertNull(\Maven_Mails_Settings::normalize_from('Asian House'));
+    }
+
+    public function test_an_empty_sender_says_it_is_missing_and_where_to_copy_it(): void
+    {
+        Functions\expect('update_option')->never();
+        $result = $this->settings($this->sendersExecutor([]))->save($this->input(['from' => '  ']));
+        $this->assertStringContainsString('חסרה כתובת שולח', (string) $result['error']);
+    }
+
+    public function test_a_sender_that_is_not_a_profile_lists_the_profiles_of_the_account(): void
+    {
+        Functions\expect('update_option')->never();
+        $result = $this->settings($this->sendersExecutor([['key' => 'noreplay', 'address' => 'noreplay@asianhouse.co.il']]))
+            ->save($this->input(['from' => 'noreply@asianhouse.co.il']));
+        $this->assertFalse($result['saved']);
+        $this->assertStringContainsString('noreplay@asianhouse.co.il', (string) $result['error']);
     }
 }
