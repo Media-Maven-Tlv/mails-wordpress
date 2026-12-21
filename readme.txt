@@ -4,7 +4,7 @@ Tags: email, smtp, wp_mail, transactional, mail
 Requires at least: 6.0
 Tested up to: 6.7
 Requires PHP: 8.2
-Stable tag: 0.2.0
+Stable tag: 0.3.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -52,6 +52,9 @@ From, Cc, Bcc, Reply-To, Content-Type (HTML or plain text), List-Unsubscribe, Li
 Yes, as well as a plain list of paths. Files must exist on the server's disk.
 
 == Changelog ==
+
+= 0.3.0 =
+* Ships with the PHP client 0.3.0 (webhook signature verification). Sending is unchanged.
 
 = 0.2.0 =
 * The sender address must be a sender profile of the Maven Mails account (it was: any address on a verified domain).
